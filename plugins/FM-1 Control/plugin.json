@@ -1,0 +1,17 @@
+{
+  "name": "FM-1 Control",
+  "manufacturer": "ABRACADABJA",
+  "version": "0.3.0",
+  "format": "vst2",
+  "kind": "instrument",
+  "uid": "AbF1",
+  "numInputs": 0,
+  "numOutputs": 2,
+  "category": "Generator",
+  "file32": "VST/fm-1-control-arm32.so",
+  "file64": "VST/fm-1-control-arm64.so",
+  "description": "Control panel for the M-VAVE FM-1 with the Baud Girl FM-1+VA firmware (version 102): notes, presets, VA, FM, envelope, LFO, effects and panel buttons over USB MIDI, and its USB audio on the track.",
+  "author": "ABRACADABJA",
+  "url": "https://github.com/benja0496-cmd/fm-1-control",
+  "license": "GPL-3.0-or-later"
+}

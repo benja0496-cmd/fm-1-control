@@ -1,0 +1,57 @@
+# FM-1 Control, for the Baud Girl FM-1+VA firmware
+
+**Only for an M-VAVE FM-1 that runs the [Baud Girl FM-1+VA](https://baudgirl.com/work/FM-1+VA/manual) firmware. It is not made for M-VAVE's original firmware: the controls would not match.**
+
+An MPC plugin that controls the FM-1 over USB and brings its USB audio onto the MPC track. Source: GPL-3.0-or-later. The screen is in French or English: it starts in French, tap **EN** on the SETUP page. The choice is saved with the project.
+
+*[Version française plus bas](#français)*
+
+![FM ENV page](docs/screenshots/fm1-en-fm-env.png)
+
+## What it does
+
+- **Pages:** VA, FM ENV, FX 1, FX 2, PANEL (the FM-1's 19 buttons, preset, KNOB 1-4), SETUP.
+- **USB audio** of the FM-1 on the plugin's track, with clock drift correction.
+- **Both ways:** controls on the MPC move the FM-1, and the FM-1's controls move the MPC's screen.
+- Notes from the MPC track play the FM-1.
+
+## Requirements
+
+- FM-1 with the Baud Girl FM-1+VA firmware. Made for and tested with **version 102**. Version 103 lists the same CC numbers; not tested with it.
+- MPC OS 3.10.1 or later. **Version 0.2.3 was tested on one MPC Live III, MPC OS 3.11;** 0.3.0 adds the language switch. The 32-bit build (MPC Live, Live II, One, X, Force...) compiles but has never been tried on a machine.
+
+## Settings on the FM-1
+
+In GLO > MIDI > MIDI Out: **Send CC = On** and **Send Prog Chg = On** (both are Off at first). MIDI Channel = All and FX Channel = 2 are the firmware's defaults: keep them.
+
+## Install
+
+Use the Plugin Manager of Open MPC once the plugin is in the catalog. By hand: download the zip for your MPC from [Releases](../../releases) (`aarch64`: Live III, XL; `armv7`: the others), copy the folder found in `portable` into `VST2 Plugins` on the MPC's drive, then restart the MPC.
+
+## Good to know
+
+- Loading a project sends nothing to the FM-1. SEND ALL sends the preset, then the settings that differ from the defaults.
+- The firmware does not send a preset's values, so the knobs on screen do not follow a preset change.
+- Only one program can open the FM-1's audio at a time: do not also select it as the MPC's audio interface.
+- If notes sound twice, turn NOTES off on the SETUP page.
+- No CC in the firmware, so not in the plugin: the six FM operators in detail, the 8-Bit engine in detail, SAVE. The PANEL page's buttons and the FM-1's own screen reach them.
+
+## Build
+
+`python tools/build.py "plugins/FM-1 Control"` (Python 3; it downloads the Zig compiler). Tests, on Linux: `sh "plugins/FM-1 Control/tests/run_tests.sh"`.
+
+Credits and licences: [NOTICE.md](NOTICE.md). Independent project, not affiliated with M-VAVE, Baud Girl, NOXED or inMusic.
+
+---
+
+## Français
+
+**Uniquement pour un M-VAVE FM-1 équipé du firmware [Baud Girl FM-1+VA](https://baudgirl.com/work/FM-1+VA/manual). Il n'est pas fait pour le firmware d'origine de M-VAVE : les contrôles ne correspondraient pas.**
+
+Plugin MPC qui pilote le FM-1 par USB et amène son audio USB sur la piste de la MPC.
+
+- **Réglages du FM-1 :** GLO > MIDI > MIDI Out, Send CC = On et Send Prog Chg = On (Off d'origine).
+- **Testé** (0.2.3) avec la version 102 du firmware, sur une MPC Live III en 3.11 ; la 0.3.0 ajoute le choix de la langue. La version 103 garde les mêmes CC, mais n'a pas été essayée. La version 32 bits (Live, Live II, One, X, Force...) n'a jamais été essayée sur une machine.
+- **Installation à la main :** copier le dossier qui se trouve dans `portable` vers `VST2 Plugins` sur le disque de la MPC, puis redémarrer.
+- **Langue :** français au départ ; bouton FR / EN sur la page SETUP, choix gardé avec le projet.
+- Détails : [README du plugin](plugins/FM-1%20Control/README.md).
