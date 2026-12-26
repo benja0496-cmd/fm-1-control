@@ -1,4 +1,4 @@
-# FM-1 Control 0.4.1, compatible Baud Girl
+# FM-1 Control 0.5.0, compatible Baud Girl
 
 Panneau de contrôle MPC pour le **M-VAVE FM-1** avec le firmware **Baud Girl FM-1+VA version 102** (pas pour le firmware d'origine), avec son audio USB sur la piste MPC.
 Adapté de « MPC USB Bridge » de NOXED (https://github.com/molgino/noxend-mpc-plugins). Licence GPL-3.0-or-later.
@@ -15,7 +15,10 @@ Français au départ ; bouton FR / EN en haut de la page SETUP. Le choix est enr
 Retrouve les banques DX7 de la MPC et de ses disques : fichiers `.syx` (32 patchs, patch seul, plusieurs à la suite) et base `dexed+.db` de Dexed Plus.
 Lecture seule. Toucher un patch : le FM-1 le joue à la place du preset en cours, sans l'enregistrer (155 changements de paramètres DX7 ; un envoi
 complet écraserait le preset enregistré). Pour le garder : laisser le doigt sur SAVE, sur le FM-1. Changer de preset l'annule.
-Fichiers ou disque ajoutés : toucher RECHERCHER.
+- DOSSIERS, BANQUES, SONS (familles toutes prêtes) ; FAVORIS et TOUS LES PATCHS en haut des dossiers.
+- RANDOM : un patch au hasard dans la liste affichée à droite. CLAVIER : recherche par nom, avec ET, OU, SAUF.
+- Favoris : `fm1-favorites.syx`, dans le dossier du plugin. Mise à jour à la main : copier par-dessus, sans supprimer l'ancien dossier.
+- Fichiers ou disque ajoutés : toucher DISQUES.
 
 ## Réglages du FM-1
 GLO : Send CC = On, Send Prog Chg = On (Off d'origine). MIDI Channel = All et FX Channel = 2 (d'origine).

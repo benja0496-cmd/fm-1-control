@@ -43,8 +43,9 @@ db.executemany('INSERT INTO SYSEX VALUES(?,?,?,?,0,?,?)', [('x', base64.b64encod
 db.commit()
 os.symlink(D, D + '/my/loop')
 PY
-export FM1_PATCH_ROOTS="$T/drive:$T/drive/my" FM1_EXPECT="$T/expect"
+export FM1_PATCH_ROOTS="$T/drive:$T/drive/my" FM1_EXPECT="$T/expect" MPC_PLUGIN_FOLDER="$T/plugin"
 for S in address,undefined thread; do
+  rm -rf "$T/plugin"; mkdir -p "$T/plugin"
   rm -f "$T/in" "$T/out"; mkfifo "$T/in"
   ${CXX:-g++} -std=c++17 -O1 -g -Wall -Wextra -fsanitize=$S -I../../../framework sync_test.cpp -o "$T/t" -lpthread -ldl
   HOME="$T" USB_BRIDGE_PCM=fmtest USB_BRIDGE_FMT=32 USB_BRIDGE_TEST_PACE=1 OB_MIDI_DEV="$T/out" UB_MIDI_IN="$T/in" FM1_ASOUND="$T/asound" FM1_DEVSND="$T/asound/snd" "$T/t"

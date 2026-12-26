@@ -39,9 +39,11 @@ C, B = table()
 P_LEVEL = CTL + len(C) + len(B)
 P_AUDIO = P_LEVEL + 1
 P_LANG = P_AUDIO + 1   # 0 = French, 1 = English
-P_FOLDER, P_BANK, P_PATCH, P_FPREV, P_FNEXT, P_UP, P_DOWN, P_SCAN, P_RESEND, P_INFO = range(P_LANG + 1, P_LANG + 11)
-P_ROW = P_INFO + 1     # 8 bank rows, then 32 patches
-P_CELL = P_ROW + 8
+P_LKNOB, P_PKNOB, P_TAB, P_LPREV, P_LNEXT, P_PPREV, P_PNEXT, P_RANDOM, P_FAV, P_SCAN, P_RESEND, P_KEYS, P_KEY = range(P_LANG + 1, P_LANG + 14)
+P_NOW, P_INFO, P_LPAGE, P_PPAGE, P_QUERY = range(P_KEY + 1, P_KEY + 6)
+P_ROW = P_QUERY + 1    # 16 lines on the left, then 48 patches
+P_CELL = P_ROW + 16
+KEYS = '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ &|!<#='   # kKeyChars of FM1Control.cpp
 LANG = 0               # language the pages are being drawn in
 
 
@@ -87,10 +89,12 @@ def button_art(stem, w, h, caption, size=18):
 
 
 class Page:
-    def __init__(self, name, title, sub):
+    def __init__(self, name, title, sub, tag=True):
         self.name, self.kids, self.defs, self.params, self.qb = name, [], [], [], []
         self.im, self.d = pw.canvas(W, H, pw.hex_rgb(BODY))
         pw.text(self.d, (24, 24), title, 21, 'black', INK, 'lm')
+        if not tag:
+            return
         pw.rrect(self.d, (300, 10, 536, 38), HOT, None, 1, 14)
         pw.text(self.d, (418, 24), tr('COMPATIBLE BAUD GIRL', 'BAUD GIRL COMPATIBLE'), 14, 'bold', INK, 'mm')
         pw.text(self.d, (W - 24, 24), sub, 14, 'medium', SUB, 'rm')
@@ -104,7 +108,85 @@ class Page:
             pw.text(self.d, (x + 600, y + 24), note, 14, 'medium', SUB, 'rm')
         return x, y
 
-    def button(self, param, stem, x, y, w, h, caption, size=18, toggle=False):
+    def two(self, name, typ, param, x, y, w, h):
+        """A control whose art exists in both languages: typ-fr and typ-en, one of them hidden."""
+        for k, code in enumerate(('fr', 'en')):
+            self.kids.append(pw.entry(name + code, '%s-%s' % (typ, code), data_handle(), '%d %d %d %d' % (x, y, w, h), [('Data', 'Parameter %d' % param)],
+                                      'Yes', ['IndexedEnabling/%d/2/Parameter %d' % (k, P_LANG)], 'Hide'))
+
+    def choice(self, param, stem, value, count, x, y, w, h, fr, en, size):
+        """One of several exclusive buttons."""
+        for code, t in (('fr', fr), ('en', en)):
+            button_art('%s-%s' % (stem, code), w, h, (t, t), size)
+            self.defs.append(('%s-%s' % (stem, code), ui.component_definition([], [pw.focus(w, h), pw.entry('button', 'Button', ui.button_data(
+                '%s-%s-on.png' % (stem, code), '%s-%s-off.png' % (stem, code), value, count), '0 0 %d %d' % (w, h))], '0')))
+        self.two(stem, stem, param, x, y, w, h)
+
+    def heart(self, param, x, y, w, h, fr, en):
+        """Favourite: a heart, filled when the current patch is one."""
+        for code, t in (('fr', fr), ('en', en)):
+            for lit in (True, False):
+                im, d = pw.canvas(w, h, (0, 0, 0, 0))
+                pw.rrect(d, (1, 1, w - 1, h - 1), INK if lit else KEY, INK if lit else RIM, 1.4, 8)
+                pts = [(22 + 11 * math.sin(a) ** 3, h / 2 - .7 * (13 * math.cos(a) - 5 * math.cos(2 * a) - 2 * math.cos(3 * a) - math.cos(4 * a)))
+                       for a in (k * math.pi / 40 for k in range(81))]
+                if lit:
+                    d.polygon([pw.sc(q) for q in pts], fill=HOT)
+                pw.line(d, pts, HOT if lit else INK, 2)
+                pw.text(d, (w / 2 + 16, h / 2), t, 15, 'bold', HOT if lit else INK, 'mm')
+                pw.finish(im, w, h).save(OUT / ('dxHeart-%s-%s.png' % (code, 'on' if lit else 'off')))
+            self.defs.append(('dxHeart-' + code, ui.component_definition([], [pw.focus(w, h), pw.entry('button', 'Button', ui.button_data(
+                'dxHeart-%s-on.png' % code, 'dxHeart-%s-off.png' % code, 1, 1), '0 0 %d %d' % (w, h))], '0')))
+        self.two('heart', 'dxHeart', param, x, y, w, h)
+
+    def keyboard(self):
+        """Typed search, over the lower half of the page: AZERTY in French, QWERTY in English. The lists above it follow every key."""
+        kw, kh, top = 116, 58, 236
+        def art(stem, w, cap, hot=False):
+            for lit in (True, False):
+                im, d = pw.canvas(w, kh, (0, 0, 0, 0))
+                pw.rrect(d, (1, 1, w - 1, kh - 1), HOT if lit or hot else KEY, RIM, 1.4, 8)
+                pw.text(d, (w / 2, kh / 2), cap, 24 if len(cap) == 1 else 16, 'bold', INK, 'mm')
+                pw.finish(im, w, kh).save(OUT / ('%s-%s.png' % (stem, 'on' if lit else 'off')))
+        for k, (code, rows, names) in enumerate((
+                ('fr', ('1234567890', 'AZERTYUIOP', 'QSDFGHJKLM', 'WXCVBN'), {'<': 'EFFACER', ' ': 'ESPACE', '&': 'ET', '|': 'OU', '!': 'SAUF', '#': 'VIDER', '=': 'FERMER'}),
+                ('en', ('1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'), {'<': 'DELETE', ' ': 'SPACE', '&': 'AND', '|': 'OR', '!': 'NOT', '#': 'CLEAR', '=': 'CLOSE'}))):
+            im, d = pw.canvas(1272, 388, pw.hex_rgb('#100f15'))
+            pw.rrect(d, (1, 1, 1271, 387), '#100f15', HOT, 2, 8)
+            pw.rrect(d, (16, 12, 1256, 56), WELL, RIM, 1.2, 6)
+            pw.text(d, (30, 34), ('CHERCHER' if code == 'fr' else 'SEARCH'), 15, 'bold', HEAD, 'lm')
+            pw.finish(im, 1272, 388).save(OUT / ('dxBoard-%s.png' % code))
+            kids = [pw.entry('panel', 'Image', ui.obj(('version', 2), ('imageType', 'Regular'), ('colour', '0'), ('image', 'dxBoard-%s.png' % code)), '0 0 1272 388'),
+                    pw.entry('query', 'Label', ui.label_data('Value', 'ff' + INK[1:], 24.0, 'left verticallyCentred'), '150 12 1090 44', [('Data', 'Parameter %d' % P_QUERY)])]
+            def key(c, x, y, w):
+                stem = 'dxKey%d-%s-%d' % (KEYS.index(c), code if c in names else 'x', w)
+                art(stem, w, names.get(c, c), c == '=')
+                kids.append(pw.entry('key %d' % KEYS.index(c), 'Button', ui.button_data(stem + '-on.png', stem + '-off.png', KEYS.index(c) + 1, len(KEYS) + 1),
+                                     '%d %d %d %d' % (x, y, w, kh), [('Data', 'Parameter %d' % P_KEY)]))
+            for r, line in enumerate(rows):
+                x0 = 16 + (kw + 8) * (10 - len(line)) / 2 if r == 2 else 16
+                for i, c in enumerate(line):
+                    key(c, round(x0 + i * (kw + 8)), 64 + r * (kh + 6), kw)
+            x = 16 + len(rows[3]) * (kw + 8)
+            y = 64 + 3 * (kh + 6)
+            key('<', x, y, 1256 - x)
+            y += kh + 6
+            x = 16
+            for c, w in ((' ', 364), ('&', 116), ('|', 116), ('!', 116), ('#', 240), ('=', 248)):
+                key(c, x, y, w)
+                x += w + 8
+            self.defs.append(('dxBoard-' + code, ui.component_definition([], kids, '0')))
+            self.kids.append(pw.entry('board ' + code, 'dxBoard-' + code, data_handle(), '4 %d 1272 388' % top, [('Data', 'Parameter %d' % P_KEYS)], 'No',
+                                      ['IndexedEnabling/1/2/Parameter %d' % P_KEYS, 'IndexedEnabling/%d/2/Parameter %d' % (k, P_LANG)], 'Hide'))
+
+    def button(self, param, stem, x, y, w, h, caption, size=18, toggle=False, words=None):
+        if words:
+            for code, t in (('fr', words[0]), ('en', words[1])):
+                button_art('%s-%s' % (stem, code), w, h, (caption[0], t), size)
+                self.defs.append(('%s-%s' % (stem, code), ui.component_definition([], [pw.focus(w, h), pw.entry('button', 'Button', ui.button_data(
+                    '%s-%s-on.png' % (stem, code), '%s-%s-off.png' % (stem, code), 1, 2), '0 0 %d %d' % (w, h))], '0')))
+            self.two(stem, stem, param, x, y, w, h)
+            return
         """toggle: each tap flips On/Off (group of 1). Otherwise a tap only sets 1; the plugin releases it."""
         button_art(stem, w, h, caption, size)
         self.defs.append((stem, ui.component_definition([ui.action('Mouse Down', 'Q-Link', 'Data', '')], [
@@ -225,32 +307,43 @@ def pages():
     pn.params = [P_PRESET, -1, -1, -1] + [C['knob%d' % n][0] for n in (1, 2, 3, 4)]
     pn.qb = ['30 460 188 96', '256 418 602 186']
 
-    dx = Page('DX7', tr('PATCHS DX7', 'DX7 PATCHES'), tr('Toucher un patch : il remplace le preset en cours, sans l\'enregistrer', 'Touch a patch: it replaces the current preset, unsaved'))
-    pw.rrect(dx.d, (16, 48, 436, 612), CARD, EDGE, 1.2, 10)
-    pw.text(dx.d, (36, 70), tr('DOSSIER', 'FOLDER'), 17, 'bold', HEAD, 'lm')
-    dx.button(P_FPREV, 'dxPrev', 316, 54, 52, 38, ('<', '<'), 20)
-    dx.button(P_FNEXT, 'dxNext', 374, 54, 52, 38, ('>', '>'), 20)
-    pw.rrect(dx.d, (26, 98, 426, 142), WELL, RIM, 1.2, 6)
-    dx.kids.append(pw.entry('folder', 'dxField', data_handle(), '26 98 400 44', [('Data', 'Parameter %d' % P_FOLDER)], 'Yes', None, 'Hide'))
-    dx.defs.append(('dxField', ui.component_definition(ui.control_actions('knob overlay'), [
-        pw.focus(400, 44), pw.entry('value', 'Label', ui.label_data('Value', VAL, 19.0, 'left verticallyCentred'), '12 0 380 44')], '0')))
-    pw.text(dx.d, (36, 166), tr('BANQUES', 'BANKS'), 17, 'bold', HEAD, 'lm')
-    dx.button(P_UP, 'dxUp', 316, 150, 52, 38, ('-', '-'), 20)
-    dx.button(P_DOWN, 'dxDown', 374, 150, 52, 38, ('+', '+'), 20)
-    for i in range(8):
-        dx.touch_row(P_ROW + i, 'dxRow', 26, 194 + i * 45, 400, 41, 18.0)
-    dx.button(P_SCAN, 'dxScan' , 26, 560, 400, 44, ('...', 'RECHERCHER / SEARCH'), 16)
-    pw.rrect(dx.d, (444, 48, 1264, 612), CARD, EDGE, 1.2, 10)
-    for i in range(32):
-        dx.touch_row(P_CELL + i, 'dxCell', 454 + (i // 8) * 201, 58 + (i % 8) * 56, 197, 51, 18.0)
-    dx.kids.append(pw.entry('info', 'Label', ui.label_data('Value', VAL, 20.0, 'left verticallyCentred'), '464 508 580 48', [('Data', 'Parameter %d' % P_INFO)]))
-    dx.button(P_RESEND, 'dxSend', 1057, 510, 197, 44, ('...', 'RENVOYER / SEND'), 16)
-    pw.text(dx.d, (464, 584), tr('Pour le garder : laisser le doigt sur SAVE, sur le FM-1. Sinon, changer de preset l\'annule.',
-                                 'To keep it: hold SAVE on the FM-1. Otherwise, changing preset drops it.'), 16, 'medium', INK, 'lm')
-    dx.params = [P_FOLDER, P_BANK, P_PATCH]
-    dx.qb = ['20 52 412 556']
+    dx = Page('DX7', '', '', tag=False)   # laid out after the DB page of Dexed Plus: list, 3 x 16 patches, bar with random and heart
+    pw.rrect(dx.d, (4, 4, 328, 624), CARD, EDGE, 1.2, 8)
+    pw.rrect(dx.d, (336, 4, 1276, 624), CARD, EDGE, 1.2, 8)
 
-    st = Page('SETUP', tr('CONNEXION', 'CONNECTION'), tr('FM-1 Control 0.4.1 · firmware FM-1+VA · projet indépendant', 'FM-1 Control 0.4.1 · FM-1+VA firmware · independent project'))
+    def small(param, stem, x, y, w, h, caption, size=15, **kw):
+        dx.button(param, stem, x, y, w, h, caption, size, **kw)
+
+    def text(param, x, y, w, h, size, colour=VAL, just='horizontallyCentred verticallyCentred'):
+        dx.kids.append(pw.entry('text %d' % param, 'Label', ui.label_data('Value', colour, size, just), '%d %d %d %d' % (x, y, w, h), [('Data', 'Parameter %d' % param)]))
+    for x, prev, nxt, page in ((14, P_LPREV, P_LNEXT, P_LPAGE), (346, P_PPREV, P_PNEXT, P_PPAGE)):
+        small(prev, 'dxPrev%d' % prev, x, 10, 84, 42, ('<', '<'), 20)
+        small(nxt, 'dxNext%d' % nxt, x + 220, 10, 84, 42, ('>', '>'), 20)
+        pw.rrect(dx.d, (x + 92, 12, x + 212, 50), WELL, RIM, 1.2, 6)
+        text(page, x + 92, 12, 120, 38, 18.0)
+    pw.rrect(dx.d, (662, 9, 1268, 53), HOT, None, 1, 6)
+    text(P_NOW, 680, 9, 270, 44, 24.0, 'ff' + INK[1:], 'left verticallyCentred')
+    small(P_RANDOM, 'dxRandom', 958, 11, 148, 40, ('RANDOM', 'RANDOM'), 17)
+    dx.heart(P_FAV, 1112, 11, 152, 40, 'FAVORI', 'FAVOURITE')
+    for k, (fr, en) in enumerate((('DOSSIERS', 'FOLDERS'), ('BANQUES', 'BANKS'), ('SONS', 'SOUNDS'))):
+        dx.choice(P_TAB, 'dxTab%d' % k, k, 3, 14 + k * 102, 58, 100, 32, fr, en, 14)
+    text(P_INFO, 350, 58, 300, 32, 17.0, 'ff' + INK[1:], 'left verticallyCentred')
+    pw.rrect(dx.d, (662, 62, 874, 86), HOT, None, 1, 12)
+    pw.text(dx.d, (768, 74), tr('COMPATIBLE BAUD GIRL', 'BAUD GIRL COMPATIBLE'), 13, 'bold', INK, 'mm')
+    small(P_SCAN, 'dxScan', 884, 58, 122, 32, ('...', tr('DISQUES', 'DRIVES')), 14, words=('DISQUES', 'DRIVES'))
+    small(P_RESEND, 'dxSend', 1012, 58, 122, 32, ('...', tr('RENVOYER', 'SEND')), 14, words=('RENVOYER', 'SEND'))
+    small(P_KEYS, 'dxKeys', 1140, 58, 128, 32, ('...', tr('CLAVIER', 'KEYBOARD')), 14, words=('CLAVIER', 'KEYBOARD'))
+    for i in range(16):
+        dx.touch_row(P_ROW + i, 'dxRow', 12, 95 + i * 32, 308, 30, 17.0)
+    for i in range(48):
+        dx.touch_row(P_CELL + i, 'dxCell', 344 + (i // 16) * 310, 95 + (i % 16) * 32, 306, 30, 17.0)
+    pw.text(dx.d, (806, 615), tr('Pour garder le patch : laisser le doigt sur SAVE, sur le FM-1. Changer de preset l\'annule.',
+                                 'To keep the patch: hold SAVE on the FM-1. Changing preset drops it.'), 12, 'medium', SUB, 'mm')
+    dx.keyboard()
+    dx.params = [P_LKNOB, P_PKNOB]
+    dx.qb = ['4 4 324 620', '336 4 940 620']
+
+    st = Page('SETUP', tr('CONNEXION', 'CONNECTION'), tr('FM-1 Control 0.5.0 · firmware FM-1+VA · projet indépendant', 'FM-1 Control 0.5.0 · FM-1+VA firmware · independent project'))
     pw.rrect(st.d, (16, 48, 1264, 308), CARD, EDGE, 1.2, 10)
     for i, (prm, name) in enumerate([(P_STATUS, tr('ÉTAT', 'STATUS')), (P_AUDIO, tr('AUDIO USB', 'USB AUDIO')), (P_DEVICE, tr('APPAREIL', 'DEVICE')), (P_OUT, tr('VERS LE FM-1', 'TO THE FM-1')), (P_IN, tr('DU FM-1', 'FROM THE FM-1'))]):
         yy = 54 + i * 49
@@ -335,6 +428,9 @@ if __name__ == '__main__':
     build()
     pw.SKINS = OUT
     a.preview.mkdir(parents=True, exist_ok=True)
-    for lang in ('fr', 'en'):
-        for f in pw.render_preview(json.loads(a.params.read_text()), a.preview, {P_LANG: float(lang == 'en')}):
+    for lang, keys in (('fr-keys', 1), ('en-keys', 1), ('fr', 0), ('en', 0)):
+        for f in pw.render_preview(json.loads(a.params.read_text()), a.preview, {P_LANG: float(lang[:2] == 'en'), P_KEYS: float(keys)}):
+            if keys and 'dx7' not in f.name:
+                f.unlink()
+                continue
             f.replace(f.with_name(f.name.replace('prism-wave', 'fm1-' + lang).replace(' ', '-')))

@@ -16,6 +16,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include <dirent.h>
@@ -28,6 +29,7 @@
 
 namespace dx7 {
 
+constexpr const char* kFavourites = "fm1-favorites.syx";   // in the plugin's folder; not a bank to find
 constexpr int kVoice = 155, kPacked = 128, kBank = 32;
 using Voice = std::array<uint8_t, kVoice>;   // the DX7's edit buffer: OP6..OP1 (21 each), globals, name
 
@@ -91,12 +93,35 @@ inline std::string plain(const std::string& s, size_t n = 200)
     return o;
 }
 
+using Name = std::array<char, 10>;
+struct Tag { Name name; uint64_t hash; };                                  // what the lists need of a voice
+inline Tag tagOf(const Voice& v)
+{
+    Tag t;
+    const std::string n = nameOf(v);
+    for (size_t i = 0; i < 10; ++i) t.name[i] = i < n.size() ? n[i] : 0;
+    t.hash = 1469598103934665603ull;
+    for (uint8_t b : v) t.hash = (t.hash ^ b) * 1099511628211ull;
+    return t;
+}
 struct Item { std::string path; long offset = 0; bool packed = true; };   // where one voice lies in a file
 struct Bank
 {
     std::string name, key;             // key finds the bank again when a project is opened
     std::vector<Item> items;           // voices still in their files, or
     std::vector<Voice> voices;         // voices already read (database)
+    std::vector<Tag> tags;             // one per voice
+    bool load(int slot, Voice& v) const
+    {
+        if (slot < (int)voices.size()) { v = voices[(size_t)slot]; return true; }
+        if (slot >= (int)items.size()) return false;
+        Bank one;
+        one.items.push_back(items[(size_t)slot]);
+        const std::vector<Voice> got = one.load();
+        if (got.empty()) return false;
+        v = got[0];
+        return true;
+    }
     std::vector<Voice> load() const
     {
         if (!voices.empty()) return voices;
@@ -116,8 +141,59 @@ struct Bank
     }
 };
 struct Folder { std::string name, path; std::vector<Bank> banks; };
-struct Library { std::vector<Folder> folders; int banks = 0, patches = 0; };
+struct Ref { uint32_t folder, bank; uint8_t slot; };
+struct Library
+{
+    std::vector<Folder> folders;
+    std::vector<Ref> unique;           // every patch once, however many copies the drives hold
+    int banks = 0, patches = 0;
+    const Bank& bank(const Ref& r) const { return folders[r.folder].banks[r.bank]; }
+    std::string name(const Ref& r) const { const Name& n = bank(r).tags[r.slot].name; return std::string(n.data(), strnlen(n.data(), n.size())); }
+};
 using LibraryPtr = std::shared_ptr<const Library>;
+
+// Favourites: whole patches in one standard .syx file, so they stay when a drive is away and any DX7 tool can read them.
+class Favourites
+{
+public:
+    explicit Favourites(const std::string& folder) : path_(folder + "/" + kFavourites) {}
+    std::vector<Voice> read() const
+    {
+        std::vector<Voice> out;
+        FILE* f = std::fopen(path_.c_str(), "rb");
+        uint8_t b[163];
+        while (f && std::fread(b, 1, sizeof(b), f) == sizeof(b)) if (b[0] == 0xF0 && b[162] == 0xF7) out.push_back(tidy(b + 6));
+        if (f) std::fclose(f);
+        return out;
+    }
+    bool has(const Voice& v) const { const auto a = read(); return std::find(a.begin(), a.end(), v) != a.end(); }
+    bool toggle(const Voice& v) const   // false = could not be written, the old file is untouched
+    {
+        std::vector<Voice> a = read();
+        const auto at = std::find(a.begin(), a.end(), v);
+        if (at == a.end()) a.push_back(v); else a.erase(at);
+        const std::string tmp = path_ + ".new";
+        FILE* f = std::fopen(tmp.c_str(), "wb");
+        if (!f) return false;
+        bool ok = true;
+        for (const Voice& x : a)
+        {
+            uint8_t b[163] = {0xF0, 0x43, 0, 0, 1, 0x1B};
+            int sum = 0;
+            for (int i = 0; i < kVoice; ++i) { b[6 + i] = x[(size_t)i]; sum += x[(size_t)i]; }
+            b[161] = (uint8_t)(-sum & 127); b[162] = 0xF7;
+            ok = ok && std::fwrite(b, 1, sizeof(b), f) == sizeof(b);
+        }
+        ok = std::fflush(f) == 0 && ::fsync(fileno(f)) == 0 && ok;
+        ok = std::fclose(f) == 0 && ok;
+        if (ok && std::rename(tmp.c_str(), path_.c_str()) == 0) return true;
+        std::remove(tmp.c_str());
+        return false;
+    }
+
+private:
+    std::string path_;
+};
 
 class Scanner
 {
@@ -207,8 +283,16 @@ private:
         if (stop_.load()) return;
         std::sort(lib->folders.begin(), lib->folders.end(), [](const Folder& a, const Folder& b) {
             return a.name != b.name ? less(a.name, b.name) : a.path < b.path; });
-        for (const Folder& f : lib->folders)
-            for (const Bank& b : f.banks) { ++lib->banks; lib->patches += (int)std::max(b.items.size(), b.voices.size()); }
+        std::unordered_set<uint64_t> had;
+        for (size_t f = 0; f < lib->folders.size(); ++f)
+            for (size_t b = 0; b < lib->folders[f].banks.size(); ++b)
+            {
+                const Bank& bk = lib->folders[f].banks[b];
+                ++lib->banks;
+                lib->patches += (int)bk.tags.size();
+                for (size_t v = 0; v < bk.tags.size(); ++v)
+                    if (had.insert(bk.tags[v].hash).second) lib->unique.push_back({(uint32_t)f, (uint32_t)b, (uint8_t)v});
+            }
         std::lock_guard<std::mutex> l(lock());
         shared() = lib;
     }
@@ -231,7 +315,7 @@ private:
             if (type == DT_UNKNOWN && ::lstat(p.c_str(), &st) == 0) type = S_ISDIR(st.st_mode) ? DT_DIR : S_ISREG(st.st_mode) ? DT_REG : DT_LNK;
             if (type == DT_DIR) sub.push_back(p);
             else if (type != DT_REG) continue;
-            else if (ends(n, ".syx")) { syx[dir].push_back(p); seen_.fetch_add(1); }
+            else if (ends(n, ".syx") && n != kFavourites) { syx[dir].push_back(p); seen_.fetch_add(1); }
             else if (ends(n, ".db") && n.find("exed") != std::string::npos) dbs.push_back(p);
         }
         ::closedir(d);
@@ -253,6 +337,7 @@ private:
         f.path = dir;
         f.name = plain(folderName(dir));
         std::vector<Item> singles;
+        std::vector<Tag> singleTags;
         for (const std::string& p : files)
         {
             if (stop_.load()) return;
@@ -272,7 +357,7 @@ private:
             {
                 if (b[i] != 0xF0 || b[i + 1] != 0x43 || b[i + 2] > 15) continue;
                 if (b[i + 3] == 9 && i + 6 + 4096 <= b.size() && clean(b, i + 4, 4098)) { banks.push_back((long)i + 6); i += 4101; }
-                else if (b[i + 3] == 0 && i + 6 + kVoice <= b.size() && clean(b, i + 4, kVoice + 2)) { singles.push_back({p, (long)i + 6, false}); i += 160; }
+                else if (b[i + 3] == 0 && i + 6 + kVoice <= b.size() && clean(b, i + 4, kVoice + 2)) { singles.push_back({p, (long)i + 6, false}); singleTags.push_back(tagOf(tidy(&b[i + 6]))); i += 160; }
             }
             if (banks.empty() && singles.size() == before && b.size() == 4096 && clean(b, 0, 4096)) banks.push_back(0);
             for (size_t k = 0; k < banks.size(); ++k)
@@ -280,7 +365,11 @@ private:
                 Bank bk;
                 bk.name = banks.size() > 1 ? stem + " " + std::to_string(k + 1) : stem;
                 bk.key = p + "#" + std::to_string(k);
-                for (int v = 0; v < kBank; ++v) bk.items.push_back({p, banks[k] + v * kPacked, true});
+                for (int v = 0; v < kBank; ++v)
+                {
+                    bk.items.push_back({p, banks[k] + v * kPacked, true});
+                    bk.tags.push_back(tagOf(unpack(&b[(size_t)(banks[k] + v * kPacked)])));
+                }
                 f.banks.push_back(std::move(bk));
             }
         }
@@ -291,6 +380,7 @@ private:
             bk.name = "(patchs) " + std::to_string(n + 1);
             bk.key = dir + "/*#" + std::to_string(n);
             bk.items.assign(singles.begin() + (long)i, singles.begin() + (long)std::min(singles.size(), i + kBank));
+            bk.tags.assign(singleTags.begin() + (long)i, singleTags.begin() + (long)std::min(singles.size(), i + kBank));
             f.banks.push_back(std::move(bk));
         }
         if (!f.banks.empty()) lib.folders.push_back(std::move(f));
@@ -331,6 +421,7 @@ private:
                     bk.name = plain(stem) + (v.size() > kBank ? " " + std::to_string(i / kBank + 1) : "");
                     bk.key = f.path + "|" + n + "#" + std::to_string(i / kBank);
                     bk.voices.assign(v.begin() + (long)i, v.begin() + (long)std::min(v.size(), i + kBank));
+                    for (const Voice& one : bk.voices) bk.tags.push_back(tagOf(one));
                     f.banks.push_back(std::move(bk));
                 }
             }
