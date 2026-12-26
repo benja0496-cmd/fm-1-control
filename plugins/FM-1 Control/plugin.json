@@ -1,7 +1,7 @@
 {
   "name": "FM-1 Control",
   "manufacturer": "ABRACADABJA",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "format": "vst2",
   "kind": "instrument",
   "uid": "AbF1",

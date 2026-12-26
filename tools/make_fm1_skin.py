@@ -35,6 +35,9 @@ C, B = table()
 P_LEVEL = CTL + len(C) + len(B)
 P_AUDIO = P_LEVEL + 1
 P_LANG = P_AUDIO + 1   # 0 = French, 1 = English
+P_FOLDER, P_BANK, P_PATCH, P_FPREV, P_FNEXT, P_UP, P_DOWN, P_SCAN, P_RESEND, P_INFO = range(P_LANG + 1, P_LANG + 11)
+P_ROW = P_INFO + 1     # 8 bank rows, then 32 patches
+P_CELL = P_ROW + 8
 LANG = 0               # language the pages are being drawn in
 
 
@@ -102,6 +105,20 @@ class Page:
             pw.focus(w, h),
             pw.entry('button', 'Button', ui.button_data(stem + '-on.png', stem + '-off.png', 1, 1 if toggle else 2), '0 0 %d %d' % (w, h))], '0')))
         self.kids.append(pw.entry(stem, stem, data_handle(), '%d %d %d %d' % (x, y, w, h),
+                                  [('Data', 'Parameter %d' % param)], 'Yes', None, 'Hide'))
+
+    def touch_row(self, param, typ, x, y, w, h, size):
+        """A line of text from the plugin that lights when selected. The clear button lies over the text."""
+        pw.rrect(self.d, (x, y, x + w, y + h), '#262c35', '#39424f', 1.1, 6)
+        if typ not in dict(self.defs):
+            for lit in (True, False):
+                im, d = pw.canvas(w, h, (0, 0, 0, 0))
+                pw.rrect(d, (1, 1, w - 1, h - 1), (55, 208, 170, 70) if lit else (255, 255, 255, 3), HOT if lit else None, 2.2, 6)
+                pw.finish(im, w, h).save(OUT / ('%s-%s.png' % (typ, 'on' if lit else 'off')))
+            self.defs.append((typ, ui.component_definition([], [
+                pw.focus(w, h), pw.entry('text', 'Label', ui.label_data('Value', 'ffeef1f5', size, 'left verticallyCentred'), '12 0 %d %d' % (w - 16, h)),
+                pw.entry('button', 'Button', ui.button_data(typ + '-on.png', typ + '-off.png', 1, 2), '0 0 %d %d' % (w, h))], '0')))
+        self.kids.append(pw.entry('%s %d' % (typ, param), typ, data_handle(), '%d %d %d %d' % (x, y, w, h),
                                   [('Data', 'Parameter %d' % param)], 'Yes', None, 'Hide'))
 
     def language(self, x, y, w, h):
@@ -202,7 +219,32 @@ def pages():
     pn.params = [P_PRESET, -1, -1, -1] + [C['knob%d' % n][0] for n in (1, 2, 3, 4)]
     pn.qb = ['30 460 188 96', '256 418 602 186']
 
-    st = Page('SETUP', tr('CONNEXION', 'CONNECTION'), 'FM-1 Control 0.3.0')
+    dx = Page('DX7', tr('PATCHS DX7', 'DX7 PATCHES'), tr('Toucher un patch : il remplace le preset en cours, sans l\'enregistrer', 'Touch a patch: it replaces the current preset, unsaved'))
+    pw.rrect(dx.d, (16, 48, 436, 612), CARD, EDGE, 1.2, 10)
+    pw.text(dx.d, (36, 70), tr('DOSSIER', 'FOLDER'), 17, 'bold', HOT, 'lm')
+    dx.button(P_FPREV, 'dxPrev', 316, 54, 52, 38, ('<', '<'), 20)
+    dx.button(P_FNEXT, 'dxNext', 374, 54, 52, 38, ('>', '>'), 20)
+    pw.rrect(dx.d, (26, 98, 426, 142), '#0c0e12', '#4b5563', 1.2, 6)
+    dx.kids.append(pw.entry('folder', 'dxField', data_handle(), '26 98 400 44', [('Data', 'Parameter %d' % P_FOLDER)], 'Yes', None, 'Hide'))
+    dx.defs.append(('dxField', ui.component_definition(ui.control_actions('knob overlay'), [
+        pw.focus(400, 44), pw.entry('value', 'Label', ui.label_data('Value', VAL, 19.0, 'left verticallyCentred'), '12 0 380 44')], '0')))
+    pw.text(dx.d, (36, 166), tr('BANQUES', 'BANKS'), 17, 'bold', HOT, 'lm')
+    dx.button(P_UP, 'dxUp', 316, 150, 52, 38, ('-', '-'), 20)
+    dx.button(P_DOWN, 'dxDown', 374, 150, 52, 38, ('+', '+'), 20)
+    for i in range(8):
+        dx.touch_row(P_ROW + i, 'dxRow', 26, 194 + i * 45, 400, 41, 18.0)
+    dx.button(P_SCAN, 'dxScan' , 26, 560, 400, 44, ('...', 'RECHERCHER / SEARCH'), 16)
+    pw.rrect(dx.d, (444, 48, 1264, 612), CARD, EDGE, 1.2, 10)
+    for i in range(32):
+        dx.touch_row(P_CELL + i, 'dxCell', 454 + (i // 8) * 201, 58 + (i % 8) * 56, 197, 51, 18.0)
+    dx.kids.append(pw.entry('info', 'Label', ui.label_data('Value', VAL, 20.0, 'left verticallyCentred'), '464 508 580 48', [('Data', 'Parameter %d' % P_INFO)]))
+    dx.button(P_RESEND, 'dxSend', 1057, 510, 197, 44, ('...', 'RENVOYER / SEND'), 16)
+    pw.text(dx.d, (464, 584), tr('Pour le garder : laisser le doigt sur SAVE, sur le FM-1. Sinon, changer de preset l\'annule.',
+                                 'To keep it: hold SAVE on the FM-1. Otherwise, changing preset drops it.'), 16, 'medium', INK, 'lm')
+    dx.params = [P_FOLDER, P_BANK, P_PATCH]
+    dx.qb = ['20 52 412 556']
+
+    st = Page('SETUP', tr('CONNEXION', 'CONNECTION'), 'FM-1 Control 0.4.0')
     pw.rrect(st.d, (16, 48, 1264, 308), CARD, EDGE, 1.2, 10)
     for i, (prm, name) in enumerate([(P_STATUS, tr('ÉTAT', 'STATUS')), (P_AUDIO, tr('AUDIO USB', 'USB AUDIO')), (P_DEVICE, tr('APPAREIL', 'DEVICE')), (P_OUT, tr('VERS LE FM-1', 'TO THE FM-1')), (P_IN, tr('DU FM-1', 'FROM THE FM-1'))]):
         yy = 54 + i * 49
@@ -234,7 +276,7 @@ def pages():
     pw.text(st.d, (664, 582), tr('Le son du FM-1 arrive par l\'USB sur cette piste MPC.', 'The FM-1\'s sound comes over USB onto this MPC track.'), 16, 'medium', INK, 'lm')
     st.params = [P_CARD, P_MIDI, P_FX, P_LEVEL]
     st.qb = ['30 390 592 182']
-    return [va, fm, f1, f2, pn, st]
+    return [va, fm, f1, f2, pn, dx, st]
 
 
 def build():

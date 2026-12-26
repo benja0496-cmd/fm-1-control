@@ -88,7 +88,7 @@ int main()
         p.set(kLang, 1); std::this_thread::sleep_for(std::chrono::milliseconds(1200)); p.formatValue(kStatus, 0, b);
         p.set(kLang, 0); std::this_thread::sleep_for(std::chrono::milliseconds(1200)); p.formatValue(kStatus, 0, c);
         CHECK(a == c && a != b && (a == "CONNECTE" || a == "FM-1 NON TROUVE") && (b == "CONNECTED" || b == "FM-1 NOT FOUND"), "language: %s / %s", a.c_str(), b.c_str());
-        CHECK(kLang == kAudio + 1 && kLang == kNumParams - 1, "language is the last parameter");
+        CHECK(kLang == 84 && kFolder == 85, "parameters of 0.3 keep their numbers");
     }
     CHECK(sent().empty(), "nothing sent on load (%zu)", sent().size());
 
@@ -174,6 +174,73 @@ int main()
         std::string s; p.formatValue(kAudio, 0, s);
         std::printf("audio: L %.3f R %.3f (expected 0.354 / 0.177), %.1f Hz, row: %s\n", rl, rr, hz, s.c_str());
         CHECK(std::fabs(rl - 0.3536) < 0.01 && std::fabs(rr - 0.1768) < 0.01 && std::fabs(hz - 1000) < 3, "audio");
+    }
+    // DX7 page: made-up drive with a bank, single voices, a 2-bank file, a headerless bank and junk (run_tests.sh).
+    {
+        auto text = [&](int i) { std::string t; p.formatValue(i, p.get(i), t); return t; };
+        auto last = [&](size_t from) { Bytes all = sent(); return Bytes(all.begin() + (long)from, all.end()); };
+        run(600);
+        const dx7::LibraryPtr lib = dx7::Scanner::current();
+        CHECK(lib && lib->folders.size() == 3 && lib->banks == 6 && lib->patches == 5 * 32 + 5, "library: %d folders %d banks %d patches",
+              lib ? (int)lib->folders.size() : -1, lib ? lib->banks : -1, lib ? lib->patches : -1);
+        auto folder = [&](const char* name) { for (size_t i = 0; i < lib->folders.size(); ++i) if (lib->folders[i].name.find(name) != std::string::npos) return (int)i; return -1; };
+        const int target = folder("banks");
+        for (int g = 0; g < 9 && p.getInt(kFolder) != target; ++g) { p.set(p.getInt(kFolder) < target ? kFolderNext : kFolderPrev, 1); run(90); }
+        CHECK(p.getInt(kFolder) == target && text(kBankRow) == "Bank 2" && text(kBankRow + 1) == "Bank 10 eleve", "natural order: %s, %s", text(kBankRow).c_str(), text(kBankRow + 1).c_str());
+        size_t at = sent().size();
+        p.set(kBankRow + 1, 1); run(120);
+        CHECK(p.getInt(kBank) == 1 && !p.getBool(kBankRow) && p.getBool(kBankRow + 1) && last(at).empty(), "opening a bank sends nothing");
+        p.set(kCell + 4, 1); run(400);
+        Bytes v = last(at);
+        CHECK(p.getInt(kPatch) == 5 && p.getBool(kCell + 4), "patch 5 selected");
+        CHECK(v.size() == 155 * 7, "155 parameter changes (%zu bytes)", v.size());
+        std::ifstream want(std::getenv("FM1_EXPECT"), std::ios::binary);
+        const Bytes w((std::istreambuf_iterator<char>(want)), {});
+        bool same = w.size() == 155 && v.size() == 1085;
+        for (int i = 0; same && i < 155; ++i)
+            same = v[i * 7] == 0xF0 && v[i * 7 + 1] == 0x43 && v[i * 7 + 2] == 0x10 && v[i * 7 + 3] * 128 + v[i * 7 + 4] == i && v[i * 7 + 5] == w[i] && v[i * 7 + 6] == 0xF7;
+        CHECK(same, "voice as an independent decoder reads it");
+        CHECK(p.getInt(idx("fm_algo")) == (int)w[134] && text(kInfo).find("Non enregistre : ") == 0, "algorithm shown, info: %s", text(kInfo).c_str());
+        for (int i = kFolder; i < kNumParams; ++i) CHECK(text(i).size() <= 31, "too long: %s", text(i).c_str());
+        // Knob across several patches: only the last goes out.
+        at = sent().size();
+        for (int k = 6; k <= 12; ++k) { p.set(kPatch, (float)k); run(24); }
+        run(400);
+        CHECK(last(at).size() == 1085, "fast knob: one patch sent (%zu)", last(at).size());
+        // Notes pass while a patch is being sent, never inside one of its messages.
+        at = sent().size();
+        p.set(kNotes, 1); p.set(kResend, 1); run(45);
+        for (int k = 0; k < 10; ++k) run(3, {mpc::MidiEvent::noteOn(0, 70 + k, 100)});
+        run(400);
+        v = last(at);
+        int notes = 0, sys = 0;
+        bool clean = true;
+        for (size_t i = 0; i < v.size();)
+            if (v[i] == 0xF0) { clean = clean && i + 7 <= v.size() && v[i + 6] == 0xF7; ++sys; i += 7; }
+            else { clean = clean && v[i] == 0x90; ++notes; i += 3; }
+        CHECK(clean && notes == 10 && sys == 155, "interleaving: %d notes, %d changes", notes, sys);
+        // Project: saved, reopened elsewhere, nothing sent; SEND AGAIN sends it.
+        void* chunk = nullptr;
+        const VstIntPtr n = eff->dispatcher(eff, effGetChunk, 0, 0, &chunk, 0);
+        const Bytes copy((uint8_t*)chunk, (uint8_t*)chunk + n);
+        p.set(kFolderNext, 1); run(120); p.set(kFolderPrev, 1); run(120);
+        CHECK(p.getInt(kPatch) == 0, "leaving the folder deselects");
+        at = sent().size();
+        eff->dispatcher(eff, effSetChunk, 0, (VstIntPtr)copy.size(), (void*)copy.data(), 0); run(300);
+        CHECK(p.getInt(kPatch) == 12 && p.getInt(kBank) == 1 && last(at).empty(), "project: patch %d, bank %d, %zu bytes sent", p.getInt(kPatch), p.getInt(kBank), last(at).size());
+        CHECK(text(kInfo).find("Pas envoye") == 0, "info: %s", text(kInfo).c_str());
+        p.set(kSendAll, 1); run(1500);
+        v = last(at);
+        CHECK(count(v, {0xF0, 0x43, 0x10}) == 155 && v[0] == 0xC0 && !p.getBool(kSendAll), "SEND ALL: preset, then the patch, then the controls");
+        // Another preset: the FM-1 forgets the unsaved patch, and so does the page.
+        p.set(kPreset, 7); run(120);
+        CHECK(p.getInt(kPatch) == 0 && !p.getBool(kCell + 11), "a preset change deselects");
+        // Every row and folder opens; a search started again keeps the place.
+        const int db = folder("Dexed Plus");
+        for (int g = 0; g < 9 && p.getInt(kFolder) != db; ++g) { p.set(p.getInt(kFolder) < db ? kFolderNext : kFolderPrev, 1); run(90); }
+        CHECK(text(kCell) == "01  DB VOICE 0" && text(kCell + 32 - 1) == "32  DB VOICE31", "database: %s / %s", text(kCell).c_str(), text(kCell + 31).c_str());
+        p.set(kScan, 1); run(500);
+        CHECK(p.getInt(kFolder) == db && dx7::Scanner::current() != lib, "search again keeps the folder");
     }
     std::printf("%s fm1 sync_test\n", fails ? "FAIL" : "PASS");
     ::close(w);

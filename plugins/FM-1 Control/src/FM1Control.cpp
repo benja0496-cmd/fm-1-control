@@ -1,4 +1,4 @@
-// FM-1 Control 0.3 - control panel for the M-VAVE FM-1 with Baud Girl's FM-1+VA firmware, version 102.
+// FM-1 Control 0.4 - control panel for the M-VAVE FM-1 with Baud Girl's FM-1+VA firmware, version 102.
 // Derived from NOXED "MPC USB Bridge" 0.3.1 (S-1 edition), GPL-3.0-or-later.
 //
 // Signal flow:
@@ -11,7 +11,7 @@
 //
 // Parameters (order and ids permanent): 0..3 read-only rows (0 is nudged by the host on load: harmless),
 // 4 Card, 5 MIDI Ch, 6 FX Ch, 7 Notes, 8 Preset, 9 Send All, 10.. controls, then buttons,
-// then Level (USB audio), the Audio row and Language (0.3).
+// then Level (USB audio), the Audio row, Language (0.3), then the DX7 page (0.4).
 
 #include "mpc_plugin.h"
 
@@ -20,6 +20,7 @@
 #include "ub_alsa.h"
 #include "fm1_find.h"
 #include "fm1_map.h"
+#include "dx7_library.h"
 
 #include <algorithm>
 #include <atomic>
@@ -35,8 +36,11 @@
 namespace {
 
 enum ParamIndex { kStatus = 0, kDevice, kOutRow, kInRow, kCard, kMidiCh, kFxCh, kNotes, kPreset, kSendAll,
-                  kCtl, kBtn = kCtl + fm1::kNumControls, kLevel = kBtn + fm1::kNumButtons, kAudio, kLang, kNumParams };
+                  kCtl, kBtn = kCtl + fm1::kNumControls, kLevel = kBtn + fm1::kNumButtons, kAudio, kLang,
+                  kFolder, kBank, kPatch, kFolderPrev, kFolderNext, kListUp, kListDown, kScan, kResend, kInfo,
+                  kBankRow, kCell = kBankRow + 8, kNumParams = kCell + 32 };
 constexpr int kMaxCard = 31;
+constexpr int kBankRows = 8, kMaxIndex = 999;
 constexpr int kPresetBit = 63;
 static_assert(fm1::kNumControls < kPresetBit, "bit 63 of the move masks is the preset");
 
@@ -96,10 +100,23 @@ public:
         mpc::Param lang = mpc::boolParam("lang", "Language", false);   // off = French, on = English
         lang.automatable = false;
         addParam(lang);
+        addParam(mpc::intParam("dx_folder", "DX7 Folder", 0, kMaxIndex, 0));
+        addParam(mpc::intParam("dx_bank", "DX7 Bank", 0, kMaxIndex, 0));
+        addParam(mpc::intParam("dx_patch", "DX7 Patch", 0, dx7::kBank, 0));   // 0 = none
+        auto touch = [this](const std::string& id, const std::string& name) {
+            mpc::Param p = mpc::boolParam(id.c_str(), name.c_str(), false);
+            p.automatable = false;
+            addParam(p);
+        };
+        touch("dx_fprev", "Folder -"); touch("dx_fnext", "Folder +"); touch("dx_up", "Banks Up"); touch("dx_down", "Banks Down");
+        touch("dx_scan", "Search"); touch("dx_send", "Send Patch"); touch("dx_info", "DX7 Info");
+        for (int i = 0; i < kBankRows; ++i) touch("dx_b" + std::to_string(i + 1), "Bank Row " + std::to_string(i + 1));
+        for (int i = 0; i < dx7::kBank; ++i) touch("dx_p" + std::to_string(i + 1), "Patch " + std::to_string(i + 1));
         rows();
         capture_.start();
         midi_.start();
         midiIn_.start();
+        if (!dx7::Scanner::current()) scanner_.start(std::getenv("FM1_PATCH_ROOTS") ? 0 : 4000);
         monitor_ = std::thread([this] { run(); });
     }
 
@@ -107,6 +124,7 @@ public:
     {
         stop_.store(true);
         if (monitor_.joinable()) monitor_.join();
+        scanner_.stop();
         midiIn_.stop();
         midi_.stop();
         capture_.stop();
@@ -115,6 +133,7 @@ public:
     void prepare(double sampleRate, int) override
     {
         hostRate_ = sampleRate > 0 ? sampleRate : 44100.0;
+        ready_.store(true);
         srcRate_ = 0.0;   // re-primed on the next block
         gain_ = 0.0f;
     }
@@ -154,9 +173,37 @@ public:
         reportMoves(ctx.numFrames, ctx.sampleRate);
     }
 
+    // The project keeps which bank is open by its file, since the numbers move when files are added.
+    void saveExtraState(std::vector<uint8_t>& out) override
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const std::string k = "DX1\n" + folderKey_ + "\n" + bankKey_;
+        out.assign(k.begin(), k.end());
+    }
+    void loadExtraState(const uint8_t* data, size_t size) override
+    {
+        const std::string k((const char*)data, size);
+        const size_t a = k.find('\n'), b = a == std::string::npos ? a : k.find('\n', a + 1);
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (b != std::string::npos && k.compare(0, 3, "DX1") == 0) { wantFolder_ = k.substr(a + 1, b - a - 1); wantBank_ = k.substr(b + 1); }
+        adopt_.store(true);
+    }
+
     bool formatValue(int index, float plain, std::string& out) override
     {
         const int v = (int)std::lround(plain);
+        if (index >= kFolder)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (index == kFolder) out = folderText_;
+            else if (index == kBank) out = bankText_;
+            else if (index == kPatch) out = v >= 1 && v <= (int)cells_.size() ? cells_[(size_t)v - 1] : "-";
+            else if (index == kInfo) out = info_;
+            else if (index >= kCell) out = index - kCell < (int)cells_.size() ? cells_[(size_t)(index - kCell)] : "";
+            else if (index >= kBankRow) out = bankRows_[index - kBankRow];
+            else out = v ? "On" : "Off";
+            return true;
+        }
         if (index >= kCtl && index < kBtn)
         {
             const fm1::Control& c = fm1::kControls[index - kCtl];
@@ -316,7 +363,13 @@ private:
             if (value(i) == known_[i].load() || nowMs() - fromFm1Ms_[i].load() < 5) continue;
             sendControl(i, value(i));
         }
-        if (fire) { sendStep_ = 0; sendWait_ = (int)(sr * 0.15); }
+        if (fire)
+        {
+            const bool patch = getInt(kPatch) > 0;   // the preset change dropped it on the FM-1: send it again, then the controls
+            sendStep_ = 0;
+            sendWait_ = (int)(sr * (patch ? 0.6 : 0.15));
+            if (patch) resendAt_.store(nowMs() + 150);
+        }
         if (sendStep_ < 0) return;
         if (sendWait_ > 0) { sendWait_ -= frames; return; }
         while (sendStep_ < fm1::kFirstKnob)
@@ -406,10 +459,186 @@ private:
     {
         while (!stop_.load())
         {
-            for (int i = 0; i < 20 && !stop_.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+            for (int i = 0; i < 20 && !stop_.load(); ++i)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                if (ready_.load()) browse();   // not before the MPC has finished opening the plugin
+            }
             if (stop_.load()) break;
             if (rows()) requestDisplayUpdate();
         }
+    }
+
+    // ---- DX7 page (monitor thread) ----
+    void show(int param, float v)
+    {
+        if (get(param) == v) return;
+        set(param, v);
+        notifyHostParameterChanged(param);
+    }
+    bool pressed(int param)
+    {
+        if (!getBool(param)) return false;
+        show(param, 0.0f);
+        return true;
+    }
+
+    // 40 times a second: what was touched, what to open, what to send, what the page shows.
+    void browse()
+    {
+        const int64_t now = nowMs();
+        bool redraw = false;
+        const dx7::LibraryPtr lib = dx7::Scanner::current();
+        const bool adopt = lib && adopt_.exchange(false), fresh = lib != lib_;
+        if (fresh || adopt)
+        {
+            lib_ = lib;
+            if (adopt) sendAt_ = 0;   // a project load sends nothing by itself
+            find(adopt);
+            redraw = true;
+        }
+        if (pressed(kScan)) { scanner_.start(0); redraw = true; }
+        if (pressed(kResend) && patch_ >= 0) sendAt_ = now;
+        const int64_t again = resendAt_.load();
+        if (again && now >= again) { resendAt_.store(0); if (patch_ >= 0) sendAt_ = now; }
+        // Another preset on the FM-1 drops the unsaved patch there: nothing is selected here any more.
+        const int preset = getInt(kPreset);
+        if (preset != presetSeen_) { presetSeen_ = preset; if (!adopt && patch_ >= 0) { select(-1); redraw = true; } }
+
+        const int folders = lib_ ? (int)lib_->folders.size() : 0;
+        int f = folders ? step(folder_, getInt(kFolder), folders) : 0;
+        if (pressed(kFolderPrev)) f = std::max(0, f - 1);
+        if (pressed(kFolderNext)) f = std::min(std::max(0, folders - 1), f + 1);
+        if (folders && f != folder_) { folder_ = f; bank_ = -1; top_ = 0; select(-1); openBank(0); mirrorPage(); redraw = true; }
+        const int banks = folders ? (int)lib_->folders[(size_t)folder_].banks.size() : 0;
+        if (pressed(kListUp) && top_ > 0) { top_ -= kBankRows; mirrorPage(); redraw = true; }
+        if (pressed(kListDown) && top_ + kBankRows < banks) { top_ += kBankRows; mirrorPage(); redraw = true; }
+        if (folders)
+        {
+            int b = step(bank_, getInt(kBank), banks);
+            const bool knob = b != bank_;
+            for (int i = 0; i < kBankRows; ++i)
+                if (getBool(kBankRow + i) && top_ + i != bank_ && top_ + i < banks) b = top_ + i;
+            if (b != bank_)
+            {
+                select(-1);
+                openBank(b);
+                if (knob) top_ = bank_ / kBankRows * kBankRows;
+                mirrorPage();
+                redraw = true;
+            }
+            int p = std::min(getInt(kPatch), (int)voices_.size()) - 1;
+            for (int i = 0; i < (int)voices_.size(); ++i) if (getBool(kCell + i) && i != patch_) p = i;
+            if (p != patch_) { select(p); sendAt_ = p >= 0 ? now + 70 : 0; redraw = true; }   // a fast knob sends only where it stops
+        }
+        if (sendAt_ && now >= sendAt_)
+        {
+            sendAt_ = 0;
+            if (patch_ >= 0 && midi_.isOpen())
+            {
+                const dx7::Voice& v = voices_[(size_t)patch_];
+                midi_.sendVoice(v.data());
+                const int a = mainIndex_[58];   // ALGORITHM follows, without being sent
+                fromFm1Ms_[a].store(nowMs());
+                set(kCtl + a, (float)v[134]);
+                known_[a].store(v[134]);
+                notifyHostParameterChanged(kCtl + a);
+                sentPatch_ = patch_;
+            }
+            redraw = true;
+        }
+        if (redraw) mirrorPage();
+        if (redraw || ++textTick_ >= 8) { textTick_ = 0; if (texts(folders) || redraw) requestDisplayUpdate(); }
+    }
+
+    // Folder and bank knobs: their lists change length, so a turn moves from where the page is, one step per click
+    // whatever size the MPC gives a click.
+    static int step(int from, int to, int count)
+    {
+        const int d = to - from, n = d == 0 ? 0 : std::max(1, std::abs(d) / 8);
+        return std::max(0, std::min(count - 1, from + (d < 0 ? -n : n)));
+    }
+
+    void select(int p) { patch_ = p; sentPatch_ = -1; if (p < 0) sendAt_ = 0; show(kPatch, (float)(p + 1)); cells(); }
+    void cells() { for (int i = 0; i < dx7::kBank; ++i) show(kCell + i, i == patch_ ? 1.0f : 0.0f); }
+
+    void openBank(int b)
+    {
+        const dx7::Folder& f = lib_->folders[(size_t)folder_];
+        bank_ = std::max(0, std::min(b, (int)f.banks.size() - 1));
+        voices_ = f.banks[(size_t)bank_].load();
+        std::lock_guard<std::mutex> lock(mutex_);
+        folderKey_ = wantFolder_ = f.path;
+        bankKey_ = wantBank_ = f.banks[(size_t)bank_].key;
+    }
+
+    // After a search or a project load: the same folder and bank as before, wherever they are in the lists now.
+    void find(bool adopt)
+    {
+        std::string wf, wb;
+        { std::lock_guard<std::mutex> lock(mutex_); wf = wantFolder_; wb = wantBank_; }
+        const int patch = adopt ? getInt(kPatch) - 1 : patch_;
+        const int sent = adopt ? -1 : sentPatch_;
+        if (!lib_ || lib_->folders.empty()) { folder_ = bank_ = -1; voices_.clear(); select(-1); return; }
+        folder_ = 0;
+        bool same = false;
+        int b = 0;
+        for (size_t i = 0; i < lib_->folders.size() && !same; ++i)
+        {
+            if (lib_->folders[i].path != wf) continue;
+            folder_ = (int)i;
+            for (size_t k = 0; k < lib_->folders[i].banks.size() && !same; ++k)
+                if (lib_->folders[i].banks[k].key == wb) { b = (int)k; same = true; }
+        }
+        openBank(b);
+        top_ = bank_ / kBankRows * kBankRows;
+        select(same && patch < (int)voices_.size() ? patch : -1);
+        if (same) sentPatch_ = sent;
+        mirrorPage();
+        presetSeen_ = getInt(kPreset);
+    }
+
+    void mirrorPage()
+    {
+        if (folder_ < 0) return;
+        const int banks = (int)lib_->folders[(size_t)folder_].banks.size();
+        show(kFolder, (float)folder_);
+        show(kBank, (float)bank_);
+        for (int i = 0; i < kBankRows; ++i) show(kBankRow + i, top_ + i == bank_ && top_ + i < banks ? 1.0f : 0.0f);
+        cells();
+    }
+
+    // Every text fits the 31 characters a parameter can show.
+    bool texts(int folders)
+    {
+        const bool en = getBool(kLang);
+        std::string folder = "-", bank = "-", info, rows[kBankRows];
+        std::vector<std::string> names;
+        if (folders)
+        {
+            const dx7::Folder& f = lib_->folders[(size_t)folder_];
+            folder = dx7::plain(f.name, 31);
+            bank = dx7::plain(f.banks[(size_t)bank_].name, 31);
+            for (int i = 0; i < kBankRows && top_ + i < (int)f.banks.size(); ++i) rows[i] = dx7::plain(f.banks[(size_t)(top_ + i)].name, 31);
+            for (size_t i = 0; i < voices_.size(); ++i)
+            {
+                char n[8];
+                std::snprintf(n, sizeof(n), "%02d  ", (int)i + 1);
+                names.push_back(n + dx7::nameOf(voices_[i]));
+            }
+        }
+        if (scanner_.busy()) info = (en ? "Searching... " : "Recherche... ") + std::to_string(scanner_.seen()) + (en ? " files" : " fichiers");
+        else if (!folders) info = en ? "No DX7 bank (.syx) found" : "Aucune banque DX7 (.syx)";
+        else if (voices_.empty()) info = en ? "File gone: touch SEARCH" : "Fichier absent : RECHERCHER";
+        else if (patch_ >= 0 && !midi_.isOpen()) info = en ? "FM-1 not connected" : "FM-1 non connecte";
+        else if (patch_ >= 0 && sentPatch_ == patch_) info = (en ? "Playing, unsaved: " : "Non enregistre : ") + dx7::nameOf(voices_[(size_t)patch_]);
+        else if (patch_ >= 0) info = en ? "Not sent yet: touch SEND" : "Pas envoye : RENVOYER";
+        else info = std::to_string(lib_->patches) + (en ? " patches, " : " patchs, ") + std::to_string(lib_->banks) + (en ? " banks" : " banques");
+        std::lock_guard<std::mutex> lock(mutex_);
+        bool changed = folder != folderText_ || bank != bankText_ || info != info_ || names != cells_;
+        for (int i = 0; i < kBankRows; ++i) if (rows[i] != bankRows_[i]) { bankRows_[i] = rows[i]; changed = true; }
+        folderText_ = folder; bankText_ = bank; info_ = info; cells_ = names;
+        return changed;
     }
 
     // Status rows, twice a second. Plain ASCII: the MPC draws them with its own font.
@@ -480,7 +709,7 @@ private:
         info.name         = "FM-1 Control";
         info.vendor       = "ABRACADABJA";
         info.uniqueId     = MPC_FOURCC('A', 'b', 'F', '1');
-        info.version      = 300;            // 0.3.0
+        info.version      = 400;            // 0.4.0
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -507,7 +736,17 @@ private:
     int idle_[64] = {}, hold_[fm1::kNumButtons] = {}, sendStep_ = -1, sendWait_ = 0;
     bool wasPlaying_ = false, wasNotes_ = true;
 
+    dx7::Scanner scanner_;
+    dx7::LibraryPtr lib_;                                // monitor thread only, down to sendAt_
+    std::vector<dx7::Voice> voices_;                     // the open bank
+    int folder_ = -1, bank_ = -1, top_ = 0, patch_ = -1, sentPatch_ = -1, presetSeen_ = 0, textTick_ = 0;
+    int64_t sendAt_ = 0;
+    std::atomic<int64_t> resendAt_{0};
+    std::atomic<bool> adopt_{false}, ready_{false};
+
     std::mutex mutex_;
+    std::string folderText_ = "-", bankText_ = "-", info_, bankRows_[kBankRows], folderKey_, bankKey_, wantFolder_, wantBank_;
+    std::vector<std::string> cells_;
     std::string rows_[5];
     std::vector<fm1::Card> cards_;
     std::atomic<bool> stop_{false};

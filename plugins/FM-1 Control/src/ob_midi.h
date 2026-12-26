@@ -196,6 +196,16 @@ public:
     }
     // Audio thread: one message as it is (no re-channelling), e.g. a CC or program change the plugin makes.
     void sendRaw(uint8_t a, uint8_t b, uint8_t c, uint8_t n) { send(a, b, c, n); }
+    // Any thread: a DX7 voice as 155 parameter changes (F0 43 10 pp pp vv F7). The FM-1+VA firmware keeps those as an
+    // unsaved edit of its current preset; a whole voice dump would overwrite the stored preset at once. A newer voice
+    // replaces one still being sent.
+    void sendVoice(const uint8_t* v)
+    {
+        std::lock_guard<std::mutex> l(voiceMutex_);
+        std::memcpy(voice_, v, sizeof(voice_));
+        voiceAt_ = 0;
+    }
+    bool sendingVoice() { std::lock_guard<std::mutex> l(voiceMutex_); return voiceAt_ < (int)sizeof(voice_); }
     // Audio thread: on transport stop / reset.
     void releaseHeld()
     {
@@ -331,8 +341,31 @@ private:
                 sent_.fetch_add(1, std::memory_order_relaxed);
                 wrote = true;
             }
+            for (int i = 0; i < 4 && (fd >= 0 || useSeq); ++i)   // a few at a time: notes and knobs pass in between
+            {
+                uint8_t x[7] = {0xF0, 0x43, 0x10, 0, 0, 0, 0xF7};
+                {
+                    std::lock_guard<std::mutex> l(voiceMutex_);
+                    if (voiceAt_ >= (int)sizeof(voice_)) break;
+                    x[3] = (uint8_t)(voiceAt_ >> 7); x[4] = (uint8_t)(voiceAt_ & 127); x[5] = voice_[voiceAt_++];
+                }
+                bool ok = true;
+                if (useSeq) ok = seq.send(x, 7);
+                else for (int done = 0, tries = 0; done < 7 && ok;)
+                {
+                    const ssize_t w = ::write(fd, x + done, (size_t)(7 - done));
+                    if (w > 0) done += (int)w;
+                    else if (w < 0 && errno == EAGAIN && ++tries < 200) std::this_thread::sleep_for(std::chrono::microseconds(500));
+                    else ok = false;
+                }
+                if (!ok) { dropped_.fetch_add(1); closeAll(); setState(kSearching, "", ""); break; }
+            }
             if (fd < 0 && !useSeq)   // nowhere to send: forget old messages instead of a burst later
+            {
                 while (queue_.pop(m)) pending_.fetch_sub(1, std::memory_order_relaxed);
+                std::lock_guard<std::mutex> l(voiceMutex_);
+                voiceAt_ = (int)sizeof(voice_);
+            }
             if (!wrote) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         closeAll();
@@ -363,6 +396,9 @@ private:
 
     std::function<int()> findCard_;
     Queue queue_;
+    std::mutex voiceMutex_;
+    uint8_t voice_[155] = {};
+    int voiceAt_ = 155;
     std::thread thread_;
     std::atomic<bool> stop_{false};
     std::atomic<int> state_{kSearching};
