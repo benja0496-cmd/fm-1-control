@@ -1,4 +1,4 @@
-# FM-1 Control 0.4.0
+# FM-1 Control 0.4.1, compatible Baud Girl
 
 Panneau de contrôle MPC pour le **M-VAVE FM-1** avec le firmware **Baud Girl FM-1+VA version 102** (pas pour le firmware d'origine), avec son audio USB sur la piste MPC.
 Adapté de « MPC USB Bridge » de NOXED (https://github.com/molgino/noxend-mpc-plugins). Licence GPL-3.0-or-later.

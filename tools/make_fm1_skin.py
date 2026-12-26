@@ -15,9 +15,13 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / 'plugins' / 'FM-1 Control'
 OUT = PLUGIN / 'skins'
 W, H = 1280, 628
-BODY, CARD, EDGE = '#14171c', '#1d2229', '#313844'
-INK, SUB, HOT = '#eef1f5', '#98a2b1', '#37d0aa'
-VAL = 'ff9df2dc'
+# Magenta, near-black and cream: the colours of Baud Girl's FM-1+VA pages. No logo or artwork of theirs is used.
+BODY, CARD, EDGE = '#16151b', '#211f28', '#3d3947'
+INK, SUB, HOT = '#ffffe6', '#b5b0bd', '#c22484'
+HEAD = '#f062b6'       # small headings: the magenta, lighter so that it reads at this size
+KEY, RIM, WELL = '#2f2c38', '#5c5668', '#0e0d12'   # buttons, their outline, value fields
+VAL = 'ffffb8df'
+pw.A_FOCUS = 'ff' + HEAD[1:]
 P_STATUS, P_DEVICE, P_OUT, P_IN, P_CARD, P_MIDI, P_FX, P_NOTES, P_PRESET, P_ALL, CTL = range(11)
 FRAMES, KN = 128, 96
 
@@ -55,7 +59,7 @@ def image(name, bounds, only=None):
 
 def field_img(w, h):
     im, d = pw.canvas(w, h, (0, 0, 0, 0))
-    pw.rrect(d, (1, 1, w - 1, h - 1), '#0c0e12', '#4b5563', 1.2, 6)
+    pw.rrect(d, (1, 1, w - 1, h - 1), WELL, RIM, 1.2, 6)
     return pw.finish(im, w, h)
 
 
@@ -63,11 +67,11 @@ def knob_frame(v):
     im, d = pw.canvas(KN, KN)
     c, r = KN / 2, KN / 2 - 6
     box = pw.sc((c - r, c - r, c + r, c + r))
-    d.arc(box, 135, 405, fill='#3a424f', width=round(6 * pw.S))
+    d.arc(box, 135, 405, fill=EDGE, width=round(6 * pw.S))
     if v > 0:
         d.arc(box, 135, 135 + 270 * v, fill=HOT, width=round(6 * pw.S))
     rb = r - 11
-    d.ellipse(pw.sc((c - rb, c - rb, c + rb, c + rb)), fill='#2b313b', outline='#4b5563', width=pw.S)
+    d.ellipse(pw.sc((c - rb, c - rb, c + rb, c + rb)), fill=KEY, outline=RIM, width=pw.S)
     a = math.radians(135 + 270 * v)
     pw.line(d, [(c + math.cos(a) * rb * .35, c + math.sin(a) * rb * .35),
                 (c + math.cos(a) * rb * .9, c + math.sin(a) * rb * .9)], INK, 4)
@@ -77,8 +81,8 @@ def knob_frame(v):
 def button_art(stem, w, h, caption, size=18):
     for lit in (True, False):
         im, d = pw.canvas(w, h, (0, 0, 0, 0))
-        pw.rrect(d, (1, 1, w - 1, h - 1), HOT if lit else '#2b313b', HOT if lit else '#4b5563', 1.4, 8)
-        pw.text(d, (w / 2, h / 2), caption[0] if lit else caption[1], size, 'bold', '#08120f' if lit else INK, 'mm')
+        pw.rrect(d, (1, 1, w - 1, h - 1), HOT if lit else KEY, HOT if lit else RIM, 1.4, 8)
+        pw.text(d, (w / 2, h / 2), caption[0] if lit else caption[1], size, 'bold', INK if lit else INK, 'mm')
         pw.finish(im, w, h).save(OUT / ('%s-%s.png' % (stem, 'on' if lit else 'off')))
 
 
@@ -87,13 +91,15 @@ class Page:
         self.name, self.kids, self.defs, self.params, self.qb = name, [], [], [], []
         self.im, self.d = pw.canvas(W, H, pw.hex_rgb(BODY))
         pw.text(self.d, (24, 24), title, 21, 'black', INK, 'lm')
+        pw.rrect(self.d, (300, 10, 536, 38), HOT, None, 1, 14)
+        pw.text(self.d, (418, 24), tr('COMPATIBLE BAUD GIRL', 'BAUD GIRL COMPATIBLE'), 14, 'bold', INK, 'mm')
         pw.text(self.d, (W - 24, 24), sub, 14, 'medium', SUB, 'rm')
 
     def block(self, i, title, note=''):
         """One of four cards (2 x 2); returns its top-left corner."""
         x, y = 16 + (i % 2) * 628, 48 + (i // 2) * 288
         pw.rrect(self.d, (x, y, x + 620, y + 280), CARD, EDGE, 1.2, 10)
-        pw.text(self.d, (x + 20, y + 24), title, 17, 'bold', HOT, 'lm')
+        pw.text(self.d, (x + 20, y + 24), title, 17, 'bold', HEAD, 'lm')
         if note:
             pw.text(self.d, (x + 600, y + 24), note, 14, 'medium', SUB, 'rm')
         return x, y
@@ -109,14 +115,14 @@ class Page:
 
     def touch_row(self, param, typ, x, y, w, h, size):
         """A line of text from the plugin that lights when selected. The clear button lies over the text."""
-        pw.rrect(self.d, (x, y, x + w, y + h), '#262c35', '#39424f', 1.1, 6)
+        pw.rrect(self.d, (x, y, x + w, y + h), KEY, EDGE, 1.1, 6)
         if typ not in dict(self.defs):
             for lit in (True, False):
                 im, d = pw.canvas(w, h, (0, 0, 0, 0))
-                pw.rrect(d, (1, 1, w - 1, h - 1), (55, 208, 170, 70) if lit else (255, 255, 255, 3), HOT if lit else None, 2.2, 6)
+                pw.rrect(d, (1, 1, w - 1, h - 1), (194, 36, 132, 64) if lit else (255, 255, 255, 3), HOT if lit else None, 2.2, 6)
                 pw.finish(im, w, h).save(OUT / ('%s-%s.png' % (typ, 'on' if lit else 'off')))
             self.defs.append((typ, ui.component_definition([], [
-                pw.focus(w, h), pw.entry('text', 'Label', ui.label_data('Value', 'ffeef1f5', size, 'left verticallyCentred'), '12 0 %d %d' % (w - 16, h)),
+                pw.focus(w, h), pw.entry('text', 'Label', ui.label_data('Value', 'ff' + INK[1:], size, 'left verticallyCentred'), '12 0 %d %d' % (w - 16, h)),
                 pw.entry('button', 'Button', ui.button_data(typ + '-on.png', typ + '-off.png', 1, 2), '0 0 %d %d' % (w, h))], '0')))
         self.kids.append(pw.entry('%s %d' % (typ, param), typ, data_handle(), '%d %d %d %d' % (x, y, w, h),
                                   [('Data', 'Parameter %d' % param)], 'Yes', None, 'Hide'))
@@ -125,11 +131,11 @@ class Page:
         """FR | EN switch: the language in use is lit."""
         for en in (True, False):
             im, d = pw.canvas(w, h, (0, 0, 0, 0))
-            pw.rrect(d, (1, 1, w - 1, h - 1), '#2b313b', '#4b5563', 1.4, 8)
+            pw.rrect(d, (1, 1, w - 1, h - 1), KEY, RIM, 1.4, 8)
             a = w / 2 if en else 0
             pw.rrect(d, (a + 4, 4, a + w / 2 - 4, h - 4), HOT, HOT, 1, 6)
             for k, t in enumerate(('FR', 'EN')):
-                pw.text(d, (w / 4 + k * w / 2, h / 2), t, 20, 'bold', '#08120f' if k == en else INK, 'mm')
+                pw.text(d, (w / 4 + k * w / 2, h / 2), t, 20, 'bold', INK if k == en else INK, 'mm')
             pw.finish(im, w, h).save(OUT / ('fmLang-%s.png' % ('on' if en else 'off')))
         self.defs.append(('fmLang', ui.component_definition([ui.action('Mouse Down', 'Q-Link', 'Data', '')], [
             pw.focus(w, h),
@@ -210,7 +216,7 @@ def pages():
             name = B[bid][1]
             pn.button(B[bid][0], 'fm_' + bid, 16 + k * (bw + 12), 56 + r * 116, bw, 104, (name, name), 22)
     pw.rrect(pn.d, (16, 412, 1264, 612), CARD, EDGE, 1.2, 10)
-    pw.text(pn.d, (36, 436), 'PRESET', 17, 'bold', HOT, 'lm')
+    pw.text(pn.d, (36, 436), 'PRESET', 17, 'bold', HEAD, 'lm')
     preset_box(pn, 36, 466)
     for k, n in enumerate((1, 2, 3, 4)):
         pn.knob(C['knob%d' % n][0], 260 + k * 150, 424, 'KNOB %d' % n)
@@ -221,14 +227,14 @@ def pages():
 
     dx = Page('DX7', tr('PATCHS DX7', 'DX7 PATCHES'), tr('Toucher un patch : il remplace le preset en cours, sans l\'enregistrer', 'Touch a patch: it replaces the current preset, unsaved'))
     pw.rrect(dx.d, (16, 48, 436, 612), CARD, EDGE, 1.2, 10)
-    pw.text(dx.d, (36, 70), tr('DOSSIER', 'FOLDER'), 17, 'bold', HOT, 'lm')
+    pw.text(dx.d, (36, 70), tr('DOSSIER', 'FOLDER'), 17, 'bold', HEAD, 'lm')
     dx.button(P_FPREV, 'dxPrev', 316, 54, 52, 38, ('<', '<'), 20)
     dx.button(P_FNEXT, 'dxNext', 374, 54, 52, 38, ('>', '>'), 20)
-    pw.rrect(dx.d, (26, 98, 426, 142), '#0c0e12', '#4b5563', 1.2, 6)
+    pw.rrect(dx.d, (26, 98, 426, 142), WELL, RIM, 1.2, 6)
     dx.kids.append(pw.entry('folder', 'dxField', data_handle(), '26 98 400 44', [('Data', 'Parameter %d' % P_FOLDER)], 'Yes', None, 'Hide'))
     dx.defs.append(('dxField', ui.component_definition(ui.control_actions('knob overlay'), [
         pw.focus(400, 44), pw.entry('value', 'Label', ui.label_data('Value', VAL, 19.0, 'left verticallyCentred'), '12 0 380 44')], '0')))
-    pw.text(dx.d, (36, 166), tr('BANQUES', 'BANKS'), 17, 'bold', HOT, 'lm')
+    pw.text(dx.d, (36, 166), tr('BANQUES', 'BANKS'), 17, 'bold', HEAD, 'lm')
     dx.button(P_UP, 'dxUp', 316, 150, 52, 38, ('-', '-'), 20)
     dx.button(P_DOWN, 'dxDown', 374, 150, 52, 38, ('+', '+'), 20)
     for i in range(8):
@@ -244,16 +250,16 @@ def pages():
     dx.params = [P_FOLDER, P_BANK, P_PATCH]
     dx.qb = ['20 52 412 556']
 
-    st = Page('SETUP', tr('CONNEXION', 'CONNECTION'), 'FM-1 Control 0.4.0')
+    st = Page('SETUP', tr('CONNEXION', 'CONNECTION'), tr('FM-1 Control 0.4.1 · firmware FM-1+VA · projet indépendant', 'FM-1 Control 0.4.1 · FM-1+VA firmware · independent project'))
     pw.rrect(st.d, (16, 48, 1264, 308), CARD, EDGE, 1.2, 10)
     for i, (prm, name) in enumerate([(P_STATUS, tr('ÉTAT', 'STATUS')), (P_AUDIO, tr('AUDIO USB', 'USB AUDIO')), (P_DEVICE, tr('APPAREIL', 'DEVICE')), (P_OUT, tr('VERS LE FM-1', 'TO THE FM-1')), (P_IN, tr('DU FM-1', 'FROM THE FM-1'))]):
         yy = 54 + i * 49
         pw.text(st.d, (36, yy + 24), name, 16, 'bold', SUB, 'lm')
-        st.kids.append(pw.entry('row %d' % prm, 'Label', ui.label_data('Value', VAL if prm == 0 else 'ffeef1f5', 27.0 if prm == 0 else 20.0,
+        st.kids.append(pw.entry('row %d' % prm, 'Label', ui.label_data('Value', VAL if prm == 0 else 'ff' + INK[1:], 27.0 if prm == 0 else 20.0,
                                 'left verticallyCentred'), '210 %d %d 48' % (yy, 830 if i < 2 else 1040), [('Data', 'Parameter %d' % prm)]))
     st.language(1064, 62, 184, 60)
     pw.rrect(st.d, (16, 320, 636, 612), CARD, EDGE, 1.2, 10)
-    pw.text(st.d, (36, 346), tr('RÉGLAGES DU PLUGIN', 'PLUGIN SETTINGS'), 17, 'bold', HOT, 'lm')
+    pw.text(st.d, (36, 346), tr('RÉGLAGES DU PLUGIN', 'PLUGIN SETTINGS'), 17, 'bold', HEAD, 'lm')
     for prm, name, x, y, w in ((P_CARD, 'CARD', 36, 396, 400), (P_MIDI, 'MIDI CH', 36, 506, 190), (P_FX, 'FX CH', 246, 506, 190),
                                 (P_LEVEL, tr('NIVEAU AUDIO', 'AUDIO LEVEL'), 460, 506, 156)):
         pw.text(st.d, (x, y - 14), name, 15, 'bold', INK, 'lm')
@@ -267,7 +273,7 @@ def pages():
     pw.text(st.d, (460, 382), 'NOTES', 15, 'bold', INK, 'lm')
     st.button(P_NOTES, 'fmNotes', 460, 396, 156, 60, ('ON', 'OFF'), 20, True)
     pw.rrect(st.d, (644, 320, 1264, 612), CARD, EDGE, 1.2, 10)
-    pw.text(st.d, (664, 346), tr('SUR LE FM-1 (GLO)', 'ON THE FM-1 (GLO)'), 17, 'bold', HOT, 'lm')
+    pw.text(st.d, (664, 346), tr('SUR LE FM-1 (GLO)', 'ON THE FM-1 (GLO)'), 17, 'bold', HEAD, 'lm')
     for i, (a, b) in enumerate([(tr('Send CC : On', 'Send CC: On'), tr('ses boutons font bouger ceux du plugin', 'its controls move the plugin\'s')),
                                 (tr('Send Prog Chg : On', 'Send Prog Chg: On'), tr('le numéro de preset suit aussi', 'the preset number follows too')),
                                 (tr('MIDI Channel : All, FX Channel : 2', 'MIDI Channel: All, FX Channel: 2'), tr('réglages d\'usine, à garder', 'factory settings, keep them'))]):

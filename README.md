@@ -1,6 +1,6 @@
 # FM-1 Control, for the Baud Girl FM-1+VA firmware
 
-**Only for an M-VAVE FM-1 that runs the [Baud Girl FM-1+VA](https://baudgirl.com/work/FM-1+VA/manual) firmware. It is not made for M-VAVE's original firmware: the controls would not match.**
+**Compatible with Baud Girl.** For an M-VAVE FM-1 that runs the [Baud Girl FM-1+VA](https://baudgirl.com/work/FM-1+VA/manual) firmware only. It is not made for M-VAVE's original firmware: the controls would not match.
 
 An MPC plugin that controls the FM-1 over USB and brings its USB audio onto the MPC track. Source: GPL-3.0-or-later. The screen is in French or English: it starts in French, tap **EN** on the SETUP page. The choice is saved with the project.
 
@@ -50,13 +50,13 @@ Use the Plugin Manager of Open MPC once the plugin is in the catalog. By hand: d
 
 `python tools/build.py "plugins/FM-1 Control"` (Python 3; it downloads the Zig compiler). Tests, on Linux: `sh "plugins/FM-1 Control/tests/run_tests.sh"`.
 
-Credits and licences: [NOTICE.md](NOTICE.md). Independent project, not affiliated with M-VAVE, Baud Girl, NOXED or inMusic.
+Credits and licences: [NOTICE.md](NOTICE.md). The colours are a nod to Baud Girl's; no logo or artwork of theirs is used. Independent project, not affiliated with M-VAVE, Baud Girl, NOXED or inMusic.
 
 ---
 
 ## Français
 
-**Uniquement pour un M-VAVE FM-1 équipé du firmware [Baud Girl FM-1+VA](https://baudgirl.com/work/FM-1+VA/manual). Il n'est pas fait pour le firmware d'origine de M-VAVE : les contrôles ne correspondraient pas.**
+**Compatible Baud Girl.** Uniquement pour un M-VAVE FM-1 équipé du firmware [Baud Girl FM-1+VA](https://baudgirl.com/work/FM-1+VA/manual). Il n'est pas fait pour le firmware d'origine de M-VAVE : les contrôles ne correspondraient pas.
 
 Plugin MPC qui pilote le FM-1 par USB et amène son audio USB sur la piste de la MPC.
 

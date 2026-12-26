@@ -709,7 +709,7 @@ private:
         info.name         = "FM-1 Control";
         info.vendor       = "ABRACADABJA";
         info.uniqueId     = MPC_FOURCC('A', 'b', 'F', '1');
-        info.version      = 400;            // 0.4.0
+        info.version      = 401;            // 0.4.1
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
